@@ -1,8 +1,9 @@
+from typing import ClassVar
 from pydantic import BaseModel, EmailStr, Field
 from datetime import datetime
 from typing import Optional
 
-from app.schemas.fields import GuardianName, LoginEmail, NewPassword, OptionalNewPassword, PersonName
+from app.schemas.fields import GuardianName, LoginEmail, NewPassword, OptionalNewPassword, PartialUpdate, PersonName
 
 
 class TeacherProfile(BaseModel):
@@ -26,7 +27,8 @@ class TeacherCreate(TeacherBase, TeacherProfile):
     password: NewPassword
 
 
-class TeacherUpdate(TeacherProfile):
+class TeacherUpdate(TeacherProfile, PartialUpdate):
+    NOT_NULL: ClassVar[tuple[str, ...]] = ("firstname", "lastname", "email", "riwaya")
     firstname: Optional[PersonName] = None
     lastname: Optional[PersonName] = None
     email: Optional[LoginEmail] = None

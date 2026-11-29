@@ -24,7 +24,7 @@ from app.schemas.student import (
     PersonalInfo, AccountInfo, ContactInfo, GuardianInfo, 
     LectureInfo, FormalEducationInfo, MedicalInfo, SubscriptionInfo, SchoolInfo
 )
-from app.schemas.achievement import AchievementCreate, AchievementBulkCreate, AchievementUpdate, AchievementResponse, AchievementList
+from app.schemas.achievement import range_problem, AchievementCreate, AchievementBulkCreate, AchievementUpdate, AchievementResponse, AchievementList
 from app.schemas.attendance import AttendanceCreate, AttendanceUpdate, AttendanceResponse, AttendanceList, AttendanceBulkSave
 from app.schemas.student_full import StudentCreateFull
 from app.core.dependencies import (
@@ -939,6 +939,12 @@ async def update_achievement(
     update_data = achievement_data.model_dump(exclude_unset=True)
     for field, value in update_data.items():
         setattr(achievement, field, value)
+
+    problem = range_problem(achievement.from_surah, achievement.to_surah, achievement.from_verse, achievement.to_verse)
+    if problem:
+        # The update only sends some fields: check the resulting range, as creation does.
+        await db.rollback()
+        raise HTTPException(status_code=422, detail=problem)
 
     await db.commit()
     await db.refresh(achievement)

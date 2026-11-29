@@ -1,4 +1,7 @@
+from typing import ClassVar
 from pydantic import BaseModel, EmailStr, Field
+
+from app.schemas.fields import PartialUpdate
 from datetime import datetime
 from typing import Optional, List
 
@@ -80,7 +83,8 @@ class StudentCreate(StudentBase):
     password: str = Field(..., min_length=6, example="securepassword")
 
 
-class StudentUpdate(BaseModel):
+class StudentUpdate(PartialUpdate):
+    NOT_NULL: ClassVar[tuple[str, ...]] = ("firstname", "lastname", "email", "golden")
     firstname: Optional[str] = Field(None, min_length=1, max_length=50)
     lastname: Optional[str] = Field(None, min_length=1, max_length=50)
     email: Optional[EmailStr] = None

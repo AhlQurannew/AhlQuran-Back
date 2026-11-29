@@ -1,10 +1,21 @@
 from pydantic import BaseModel, Field, field_validator, model_validator
 from datetime import datetime
-from typing import Optional
+from typing import ClassVar, Optional
 from enum import Enum
 
 from app.core.quran_thumn import WARSH_VERSE_COUNTS
 from app.schemas.dates import checked_text_date
+from app.schemas.fields import PartialUpdate
+
+
+def range_problem(from_surah: int, to_surah: int, from_verse: int, to_verse: int) -> Optional[str]:
+    """Why a memorized range is impossible, or None. Shared by creation and update."""
+    if from_verse > WARSH_VERSE_COUNTS[from_surah - 1] or to_verse > WARSH_VERSE_COUNTS[to_surah - 1]:
+        return "This verse does not exist in the surah"
+    # A surah may be listed backwards (reverse memorization), but not its verses.
+    if from_surah == to_surah and to_verse < from_verse:
+        return "The last verse comes before the first verse"
+    return None
 
 
 class AchievementType(str, Enum):
@@ -36,11 +47,9 @@ class _NewAchievementRules(BaseModel):
 
     @model_validator(mode="after")
     def verses_exist(self):
-        if self.from_verse > WARSH_VERSE_COUNTS[self.from_surah - 1] or self.to_verse > WARSH_VERSE_COUNTS[self.to_surah - 1]:
-            raise ValueError("This verse does not exist in the surah")
-        # A surah may be listed backwards (reverse memorization), but not its verses.
-        if self.from_surah == self.to_surah and self.to_verse < self.from_verse:
-            raise ValueError("The last verse comes before the first verse")
+        problem = range_problem(self.from_surah, self.to_surah, self.from_verse, self.to_verse)
+        if problem:
+            raise ValueError(problem)
         return self
 
 
@@ -53,7 +62,8 @@ class AchievementBulkCreate(_NewAchievementRules, AchievementBase):
     lecture_id: Optional[int] = Field(None, gt=0)
 
 
-class AchievementUpdate(BaseModel):
+class AchievementUpdate(PartialUpdate):
+    NOT_NULL: ClassVar[tuple[str, ...]] = ("from_surah", "to_surah", "from_verse", "to_verse", "achievement_type")
     from_surah: Optional[int] = Field(None, ge=1, le=114)  # Chapter number 1-114
     to_surah: Optional[int] = Field(None, ge=1, le=114)    # Chapter number 1-114
     from_verse: Optional[int] = Field(None, gt=0)

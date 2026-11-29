@@ -1,7 +1,9 @@
 """Shared input rules for account forms: login emails, person names and new passwords."""
 from typing import Annotated, Optional
 
-from pydantic import AfterValidator, BeforeValidator, EmailStr, TypeAdapter, ValidationError
+from typing import ClassVar
+
+from pydantic import AfterValidator, BaseModel, BeforeValidator, EmailStr, TypeAdapter, ValidationError, model_validator
 
 MIN_ACCOUNT_PASSWORD = 8
 MAX_PASSWORD_BYTES = 72  # bcrypt ignores anything after 72 bytes
@@ -44,6 +46,23 @@ OptionalNewPassword = Annotated[Optional[str], AfterValidator(_optional_new_pass
 # users.firstname / users.lastname are VARCHAR(50); guardians' names are VARCHAR(100).
 PersonName = Annotated[str, AfterValidator(_name(50))]
 GuardianName = Annotated[str, AfterValidator(_name(100))]
+
+
+class PartialUpdate(BaseModel):
+    """Base for edit forms: a field may be left out, but a required one cannot be sent as null.
+
+    Without this, {"firstname": null} reached the database (NOT NULL) and came back as a 409
+    "already exists", and {"email": null} crashed the handler with a 500.
+    """
+
+    NOT_NULL: ClassVar[tuple[str, ...]] = ()
+
+    @model_validator(mode="after")
+    def _reject_required_nulls(self):
+        empty = [name for name in self.NOT_NULL if name in self.model_fields_set and getattr(self, name) is None]
+        if empty:
+            raise ValueError(f"These fields cannot be empty: {', '.join(empty)}")
+        return self
 
 
 _login_email = TypeAdapter(LoginEmail)

@@ -1,3 +1,4 @@
+from typing import ClassVar
 import logging
 from typing import Literal
 from datetime import timedelta
@@ -35,6 +36,7 @@ from app.models.supervisor import Supervisor
 from app.models.teacher import Teacher
 from app.models.user import User, UserRoleEnum
 from app.schemas.admin_settings import AdminContactEmailUpdate
+from app.schemas.fields import PartialUpdate
 from app.services.profile_images import (
     read_profile_image_upload,
     remove_profile_image,
@@ -53,8 +55,9 @@ from app.schemas.auth import (
 )
 
 
-class SettingsProfilePatch(BaseModel):
+class SettingsProfilePatch(PartialUpdate):
     model_config = ConfigDict(extra="forbid")
+    NOT_NULL: ClassVar[tuple[str, ...]] = ("firstname", "lastname", "school_name", "username")
     firstname: str | None = Field(default=None, min_length=1, max_length=50)
     lastname: str | None = Field(default=None, min_length=1, max_length=50)
     school_name: str | None = Field(default=None, min_length=1, max_length=100)
@@ -65,8 +68,9 @@ class SettingsProfilePatch(BaseModel):
     username: str | None = Field(default=None, min_length=3, max_length=100)
 
 
-class SettingsPreferencesPatch(BaseModel):
+class SettingsPreferencesPatch(PartialUpdate):
     model_config = ConfigDict(extra="forbid")
+    NOT_NULL: ClassVar[tuple[str, ...]] = ("timezone", "reduce_motion")
     timezone: str | None = Field(default=None, max_length=64)
     reduce_motion: bool | None = None
     honorific: Literal["male", "female"] | None = None

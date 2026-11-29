@@ -1222,6 +1222,7 @@ async def delete_student_attendance_as_teacher(
 # ==================== STUDENT ACHIEVEMENT OPERATIONS (TEACHER ACCESS) ====================
 
 from app.schemas.achievement import (
+    range_problem,
     AchievementCreate,
     AchievementUpdate,
     AchievementResponse,
@@ -1451,6 +1452,12 @@ async def update_student_achievement_as_teacher(
     update_data = achievement_data.model_dump(exclude_unset=True)
     for field, value in update_data.items():
         setattr(achievement, field, value)
+
+    problem = range_problem(achievement.from_surah, achievement.to_surah, achievement.from_verse, achievement.to_verse)
+    if problem:
+        # The update only sends some fields: check the resulting range, as creation does.
+        await db.rollback()
+        raise HTTPException(status_code=422, detail=problem)
     
     await db.commit()
     await db.refresh(achievement)

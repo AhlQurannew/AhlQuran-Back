@@ -910,7 +910,8 @@ async def get_account_settings(
         "preferences": {
             "timezone": preference.timezone if preference else "Africa/Algiers",
             "reduce_motion": preference.reduce_motion if preference else False,
-            "honorific": preference.honorific if preference else None,
+            # Administrators and inspectors are always addressed as « سيدي ».
+            "honorific": "male" if isinstance(account, Admin) else (preference.honorific if preference else None),
         },
         "has_photo": bool(preference and preference.profile_image),
     }
@@ -1030,9 +1031,8 @@ async def update_account_preferences(
         raise HTTPException(status_code=422, detail="At least one preference is required")
     if "timezone" in values and values["timezone"] not in available_timezones():
         raise HTTPException(status_code=422, detail="Unknown timezone")
-    is_main_admin = isinstance(account, Admin) and not account.is_inspector and account.created_by_id is None
-    if is_main_admin and values.get("honorific") == "female":
-        raise HTTPException(status_code=422, detail="The main administrator is addressed as « سيدي »")
+    if isinstance(account, Admin) and values.get("honorific") == "female":
+        raise HTTPException(status_code=422, detail="Administrators and inspectors are addressed as « سيدي »")
     preference = await _get_account_preferences(db, account)
     if preference is None:
         preference = AccountPreference(user_id=account.id) if isinstance(account, User) else AccountPreference(admin_id=account.id)

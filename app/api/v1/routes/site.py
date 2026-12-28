@@ -56,10 +56,26 @@ async def _ordered_slides(db: AsyncSession) -> list[LoginSlide]:
     return list(result.scalars().all())
 
 
+async def _drop_slides_without_file(db: AsyncSession, slides: list[LoginSlide]) -> list[LoginSlide]:
+    """Forget uploaded slides whose file is gone (e.g. a host with a non-persistent disk was redeployed).
+
+    Otherwise the login page shows an empty panel and the dead rows count towards the slide limit.
+    """
+    missing = [s for s in slides if not s.is_builtin and resolve_profile_image(s.image_path) is None]
+    if not missing:
+        return slides
+    for slide in missing:
+        await db.delete(slide)
+    await db.commit()
+    logger.warning("Removed %d login slide(s) whose image file is missing: %s", len(missing), [s.id for s in missing])
+    return [s for s in slides if s not in missing]
+
+
 @siteRouter.get("/login-slides", response_model=list[LoginSlideResponse])
 async def list_login_slides(db: AsyncSession = Depends(get_db)):
     """Public: slides shown on the login page (empty list means the default image)."""
-    return [_slide_response(slide) for slide in await _ordered_slides(db)]
+    slides = await _drop_slides_without_file(db, await _ordered_slides(db))
+    return [_slide_response(slide) for slide in slides]
 
 
 @siteRouter.get("/login-slides/{slide_id}/image")

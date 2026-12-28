@@ -1,11 +1,12 @@
-"""Realistic demo data: 3 schools (Oran, Alger, Annaba) with ~18 months of activity.
+"""Small demo data to try the platform: 3 Zaouia Belkaidia schools (Oran, Alger, Annaba), 3 months of activity.
 
     python -m app.cli.seed_demo            # create (refuses if the demo schools already exist)
     python -m app.cli.seed_demo --purge    # remove everything this script created
-    python -m app.cli.seed_demo --months 18 --students 90
+    python -m app.cli.seed_demo --months 3 --students 12 --teachers 3
     python -m app.cli.seed_demo --academics  # add specialities and exams to existing demo schools
 
-Every demo account uses the password DEMO_PASSWORD and an e-mail on DEMO_DOMAIN (guardians
+Staff, students and guardians are all men and boys, and every teacher reads the Warsh riwaya.
+Every demo account uses the password DEMO_PASSWORD (SEED_DEMO_PASSWORD in production) and an e-mail on DEMO_DOMAIN (guardians
 use a firstname_lastname username). The data is deterministic (fixed random seed), and each
 school follows its own trend so the analytics have something to show: Oran is strong and
 steady, Alger improves over time, Annaba dips mid-period and recovers. Attendance drops in
@@ -13,12 +14,14 @@ summer, students join throughout the period and a few drop out.
 """
 import argparse
 import asyncio
+import os
 import random
 import sys
 from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy import delete, func, insert, select
 
+from app.core.config import settings
 from app.core.quran_pages import QURAN_PAGES
 from app.core.security import get_password_hash
 from app.db.session import SessionLocal, engine
@@ -42,29 +45,28 @@ from app.services.specialities import set_student_lectures
 from app.services.usernames import base_username
 
 DEMO_DOMAIN = "demo.ahlquran.dz"
-DEMO_PASSWORD = "Demo-2026-pass"
+# The default is fine on a laptop; a public host must get its own password (it is in this repository).
+DEMO_PASSWORD = os.getenv("SEED_DEMO_PASSWORD") or "Demo-2026-pass"
 SEED = 2026
 
 SCHOOLS = [
     # name, city slug, phone, attendance base, trend(month_index, months) -> delta
-    {"name": "مدرسة الفرقان القرآنية — وهران", "city": "oran", "city_ar": "وهران", "phone": "041 22 33 44",
+    {"name": "الزاوية البلقايدية — وهران", "city": "oran", "city_ar": "وهران", "phone": "041 22 33 44",
      "base": 0.90, "trend": lambda m, n: 0.0},
-    {"name": "مدرسة النور القرآنية — الجزائر", "city": "alger", "city_ar": "الجزائر", "phone": "021 55 66 77",
+    {"name": "الزاوية البلقايدية — الجزائر", "city": "alger", "city_ar": "الجزائر", "phone": "021 55 66 77",
      "base": 0.74, "trend": lambda m, n: 0.14 * m / max(1, n - 1)},
-    {"name": "مدرسة الهدى القرآنية — عنابة", "city": "annaba", "city_ar": "عنابة", "phone": "038 11 22 33",
+    {"name": "الزاوية البلقايدية — عنابة", "city": "annaba", "city_ar": "عنابة", "phone": "038 11 22 33",
      "base": 0.84, "trend": lambda m, n: -0.16 * max(0.0, 1 - abs(m - n / 2) / (n / 4))},
 ]
 
 MALE = ["محمد", "أحمد", "يوسف", "عبد الله", "إبراهيم", "عمر", "علي", "حمزة", "بلال", "أنس", "ياسين", "إسماعيل",
         "عبد الرحمن", "مصطفى", "خالد", "زكرياء", "إلياس", "أيوب", "سفيان", "هشام", "رضا", "نذير", "وليد", "أمين"]
-FEMALE = ["فاطمة", "مريم", "خديجة", "عائشة", "آمنة", "سارة", "هاجر", "إيمان", "أسماء", "زينب", "نور", "ملاك",
-          "رميساء", "شيماء", "سلمى", "هبة", "لينة", "دعاء", "ياسمين", "إكرام", "صفية", "حفصة", "رقية", "بشرى"]
 LAST = ["بن علي", "بوزيد", "حداد", "منصوري", "شريف", "سعيدي", "قاسي", "رحماني", "بلقاسم", "عمراني", "زروقي",
         "بوعلام", "مزيان", "تواتي", "بن يحيى", "حمادي", "لعربي", "بلعيد", "صالحي", "دراجي", "بن عمر", "عيساوي"]
-CIRCLES = ["حلقة الإمام ورش", "حلقة أبي بكر الصديق", "حلقة عمر بن الخطاب", "حلقة أم المؤمنين خديجة",
-           "حلقة الإمام نافع", "حلقة عائشة رضي الله عنها", "حلقة الفاروق", "حلقة البراعم"]
+CIRCLES = ["حلقة الإمام ورش", "حلقة أبي بكر الصديق", "حلقة عمر بن الخطاب", "حلقة عثمان بن عفان",
+           "حلقة الإمام نافع", "حلقة علي بن أبي طالب", "حلقة الفاروق", "حلقة البراعم"]
 SPECIALITIES = ["التجويد", "القراءات", "الحفظ والمراجعة", "التفسير", "الفقه", "اللغة العربية"]
-RIWAYAT = ["ورش عن نافع", "حفص عن عاصم", "قالون عن نافع"]
+RIWAYAT = ["ورش عن نافع"]
 MEDICAL = ["ربو خفيف", "حساسية من الغبار", "ضعف في البصر", "سكري من النوع الأول", "صداع متكرر"]
 # (days, start, end) — days are Python weekdays (Mon=0 ... Sun=6)
 SCHEDULES = [((5, 0, 2), "16:00", "18:00"), ((6, 1, 3), "17:00", "19:00"), ((4, 5), "09:00", "11:30"),
@@ -82,9 +84,9 @@ CHAT = [
 ]
 # Specialities: (name, is_common, [(circle index, coefficient)]) — each circle belongs to one speciality
 DEMO_SPECIALITIES = [
-    ("الجذع المشترك", True, [(0, 2), (1, 1.5)]),
-    ("الفقه والعلوم الشرعية", False, [(2, 3), (3, 1)]),
-    ("التلاوة والتجويد", False, [(4, 2.5), (5, 1.5)]),
+    ("الجذع المشترك", True, [(0, 2)]),
+    ("الفقه والعلوم الشرعية", False, [(1, 3)]),
+    ("التلاوة والتجويد", False, [(2, 2)]),
 ]
 EXAM_GOOD = ["حفظ متقن وأداء ممتاز", "تجويد سليم، واصل", "مراجعة قوية ومخارج حروف واضحة", "تحسن ملحوظ هذا الشهر"]
 EXAM_WEAK = ["يحتاج إلى مراجعة المحفوظ", "أخطاء في أحكام المد", "تردد في الحفظ، يُنصح بالتكرار", "ضعف في المراجعة"]
@@ -116,7 +118,9 @@ def page_range(start_page: int, end_page: int) -> tuple[int, int, int, int]:
 
 
 class Seeder:
-    def __init__(self, session, months: int, students_per_school: int):
+    def __init__(self, session, months: int, students_per_school: int, teachers: int = 3, supervisors: int = 1):
+        self.teachers_per_school = max(3, min(teachers, len(SCHEDULES)))  # one circle per teacher, 3 for the specialities
+        self.supervisors_per_school = max(1, supervisors)
         self.s = session
         self.rng = random.Random(SEED)
         self.end = date.today() - timedelta(days=1)
@@ -204,17 +208,17 @@ class Seeder:
         self.s.add(ChiefSupervisor(user_id=chief.id, president_id=president.id, created_by_id=placeholder.id))
 
         supervisors = []
-        for k in range(2):
-            first = pick(rng, MALE if k == 0 else FEMALE)
+        for k in range(self.supervisors_per_school):
+            first = pick(rng, MALE)
             sup = await self.user(first, pick(rng, LAST), self.email(f"superviseur{k + 1}.{city}"), UserRoleEnum.SUPERVISOR)
             self.s.add(Supervisor(user_id=sup.id, president_id=president.id, created_by_id=chief.id))
             supervisors.append(sup)
             self.stats["supervisors"] += 1
 
         teachers = []
-        for k in range(6):
-            female = k in (2, 5)
-            first, last = pick(rng, FEMALE if female else MALE), pick(rng, LAST)
+        for k in range(self.teachers_per_school):
+            female = False
+            first, last = pick(rng, MALE), pick(rng, LAST)
             tu = await self.user(first, last, self.email(f"enseignant{k + 1}.{city}"), UserRoleEnum.TEACHER)
             hired = opened + timedelta(days=rng.randrange(0, 300))
             birth = date(rng.randrange(1965, 1998), rng.randrange(1, 13), rng.randrange(1, 28))
@@ -233,11 +237,11 @@ class Seeder:
 
         # Circles: 6 per school, each with a schedule and 1 teacher (2 for the large ones)
         lectures = []
-        circle_names = rng.sample(CIRCLES, 6)
-        for k in range(6):
+        circle_names = rng.sample(CIRCLES, self.teachers_per_school)
+        for k in range(self.teachers_per_school):
             days, start_t, end_t = SCHEDULES[k]
             teacher, tu, female = teachers[k]
-            category = "female" if female else ("male" if k % 2 == 0 else "both")
+            category = "male"
             lecture = Lecture(president_id=president.id, lecture_name_ar=f"{circle_names[k]}",
                               lecture_name_en=f"Circle {k + 1} — {city.title()}", circle_type="حفظ ومراجعة",
                               category=category, shown_on_website=k < 3)
@@ -262,20 +266,20 @@ class Seeder:
 
         for k in range(self.students_per_school):
             info = lectures[k % len(lectures)]
-            female = info["category"] == "female" or (info["category"] == "both" and rng.random() < 0.5)
-            first = pick(rng, FEMALE if female else MALE)
+            female = False
+            first = pick(rng, MALE)
 
             # ~30% siblings: reuse an existing guardian of the school
             if guardians and rng.random() < 0.3:
                 guardian, family = pick(rng, guardians)
             else:
                 family = pick(rng, LAST)
-                g_first = pick(rng, MALE if rng.random() < 0.7 else FEMALE)
+                g_first = pick(rng, MALE)
                 g_user = await self.user(g_first, family, self.username(g_first, family), UserRoleEnum.GUARDIAN)
                 guardian = Guardian(user_id=g_user.id, president_id=president.id, first_name=g_first, last_name=family,
                                     relationship_to_student="أب" if g_first in MALE else "أم",
                                     phone_number=f"0{rng.choice([5, 6, 7])}{rng.randrange(10**7, 10**8)}",
-                                    job=pick(rng, ["أستاذ", "مهندس", "طبيب", "تاجر", "موظف", "ممرضة", "محاسب", None]),
+                                    job=pick(rng, ["أستاذ", "مهندس", "طبيب", "تاجر", "موظف", "محاسب", None]),
                                     address=cfg["city_ar"], created_by_id=chief.id)
                 self.s.add(guardian)
                 await self.s.flush()
@@ -380,9 +384,9 @@ class Seeder:
         senders = [(chief, SenderRole.CHIEF_SUPERVISOR)] + [(s, SenderRole.SUPERVISOR) for s in supervisors] + \
                   [(info["teacher_user"], SenderRole.TEACHER) for info in lectures]
         rows = []
-        for n in range(40):
+        for n in range(12):
             user, role = pick(self.rng, senders)
-            day = self.start + timedelta(days=round((self.end - self.start).days * n / 40) + self.rng.randrange(5))
+            day = self.start + timedelta(days=round((self.end - self.start).days * n / 12) + self.rng.randrange(5))
             rows.append({"sender_id": user.id, "sender_name": f"{user.firstname} {user.lastname}", "sender_role": role,
                          "president_id": president.id, "message": pick(self.rng, CHAT), "created_at": self.when(min(day, self.end), 19)})
         await self.s.execute(insert(Message), rows)
@@ -390,7 +394,7 @@ class Seeder:
 
 
 async def seed_academics(s) -> dict:
-    """Specialities (with circle coefficients) and about a year of exams for each demo school without exams.
+    """Specialities (with circle coefficients) and a few exams for each demo school without exams.
 
     Marks follow each student's attendance rate so the rankings are plausible; the latest exam of
     the first circle keeps a few marks pending and every circle has one upcoming exam.
@@ -406,7 +410,7 @@ async def seed_academics(s) -> dict:
             continue
         lectures = list((await s.execute(
             select(Lecture).where(Lecture.president_id == president_id).order_by(Lecture.id))).scalars())
-        if len(lectures) < 6:
+        if len(lectures) < 3:
             continue
         lecture_ids = [lecture.id for lecture in lectures]
         teacher_user = dict((await s.execute(
@@ -461,12 +465,10 @@ async def seed_academics(s) -> dict:
 
         for index, lecture in enumerate(lectures):
             plans = []
-            for months_ago in range(12, 0, -2):  # a monthly exam every two months over the last year
-                day = today - timedelta(days=months_ago * 30 + rng.randrange(0, 6))
-                plans.append(("monthly", f"الامتحان الشهري — {day.strftime('%m/%Y')}", day))
-            for months_ago, kind, title in ((11, "term", "امتحان الفصل الأول"), (7, "term", "امتحان الفصل الثاني"),
-                                            (3, "tajwid", "امتحان التجويد")):
-                plans.append((kind, title, today - timedelta(days=months_ago * 30 - rng.randrange(0, 6))))
+            # per circle: one past monthly exam, one past tajwid exam, one upcoming exam
+            day = today - timedelta(days=60 + rng.randrange(0, 6))
+            plans.append(("monthly", f"الامتحان الشهري — {day.strftime('%m/%Y')}", day))
+            plans.append(("tajwid", "امتحان التجويد", today - timedelta(days=25 - rng.randrange(0, 6))))
             plans.append(("monthly", "الامتحان الشهري القادم", today + timedelta(days=7 + index * 2)))
             plans.sort(key=lambda item: item[2])
             last_past = max(i for i, plan in enumerate(plans) if plan[2] <= today)
@@ -524,10 +526,15 @@ async def purge() -> None:
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--purge", action="store_true", help="remove the demo data")
-    parser.add_argument("--months", type=int, default=18)
-    parser.add_argument("--students", type=int, default=90, help="students per school")
+    parser.add_argument("--months", type=int, default=3)
+    parser.add_argument("--students", type=int, default=12, help="students per school")
+    parser.add_argument("--teachers", type=int, default=3, help="teachers (one circle each) per school")
+    parser.add_argument("--supervisors", type=int, default=1, help="supervisors per school")
     parser.add_argument("--academics", action="store_true", help="add specialities and exams to the existing demo schools")
     args = parser.parse_args()
+    if settings.APP_ENV == "production" and len(os.getenv("SEED_DEMO_PASSWORD") or "") < 12:
+        print("Refusing to seed in production without SEED_DEMO_PASSWORD (12+ characters).")
+        return 1
     try:
         if args.purge:
             await purge()
@@ -538,11 +545,12 @@ async def main() -> int:
             print("Created:", ", ".join(f"{k}={v}" for k, v in stats.items()))
             return 0
         async with SessionLocal() as session:
-            seeder = Seeder(session, args.months, args.students)
+            seeder = Seeder(session, args.months, args.students, args.teachers, args.supervisors)
             print(f"Seeding {seeder.start} -> {seeder.end} ...", flush=True)
             stats = await seeder.run()
         print("Created:", ", ".join(f"{k}={v}" for k, v in stats.items()))
-        print(f"All demo accounts use the password: {DEMO_PASSWORD}")
+        if not os.getenv("SEED_DEMO_PASSWORD"):
+            print(f"All demo accounts use the password: {DEMO_PASSWORD}")
         for school in SCHOOLS:
             print(f"  chief supervisor: chef.{school['city']}@{DEMO_DOMAIN}")
         return 0

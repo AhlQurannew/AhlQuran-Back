@@ -5,4 +5,9 @@ set -e
 
 alembic upgrade head
 python -m app.cli.admin seed
+# Optional demo schools: set SEED_DEMO=1 and SEED_DEMO_PASSWORD on the host. Runs in the background
+# so the server starts right away; it does nothing once the demo schools exist, and never blocks startup.
+if [ "${SEED_DEMO:-}" = "1" ]; then
+  python -m app.cli.seed_demo || echo "Demo seed skipped or failed" &
+fi
 exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}"

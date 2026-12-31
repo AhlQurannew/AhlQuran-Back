@@ -1,12 +1,13 @@
 """Small demo data to try the platform: 3 Zaouia Belkaidia schools (Oran, Alger, Annaba), 3 months of activity.
 
-    python -m app.cli.seed_demo            # create (refuses if the demo schools already exist)
+    python -m app.cli.seed_demo            # create; if the demo schools exist, refresh their accounts instead
     python -m app.cli.seed_demo --purge    # remove everything this script created
     python -m app.cli.seed_demo --months 3 --students 12 --teachers 3
     python -m app.cli.seed_demo --academics  # add specialities and exams to existing demo schools
 
 Staff, students and guardians are all men and boys, and every teacher reads the Warsh riwaya.
-Every demo account uses the password DEMO_PASSWORD (SEED_DEMO_PASSWORD in production) and an e-mail on DEMO_DOMAIN (guardians
+Staff accounts carry generic names (المدير, المشرف 1, المعلم 1 … followed by the city) so testers
+know at a glance which profile they are in. Every demo account uses the password DEMO_PASSWORD (SEED_DEMO_PASSWORD in production) and an e-mail on DEMO_DOMAIN (guardians
 use a firstname_lastname username). The data is deterministic (fixed random seed), and each
 school follows its own trend so the analytics have something to show: Oran is strong and
 steady, Alger improves over time, Annaba dips mid-period and recovers. Attendance drops in
@@ -48,6 +49,18 @@ DEMO_DOMAIN = "demo.ahlquran.dz"
 # The default is fine on a laptop; a public host must get its own password (it is in this repository).
 DEMO_PASSWORD = os.getenv("SEED_DEMO_PASSWORD") or "Demo-2026-pass"
 SEED = 2026
+MIN_PROD_PASSWORD = 8
+
+
+def staff_name(local: str, city_ar: str) -> tuple[str, str] | None:
+    """Generic name for a demo staff e-mail (chef.oran, superviseur1.oran, enseignant2.oran)."""
+    role = local.split(".", 1)[0]
+    if role == "chef":
+        return "المدير", city_ar
+    for prefix, title in (("superviseur", "المشرف"), ("enseignant", "المعلم")):
+        if role.startswith(prefix) and role[len(prefix):].isdigit():
+            return f"{title} {role[len(prefix):]}", city_ar
+    return None
 
 SCHOOLS = [
     # name, city slug, phone, attendance base, trend(month_index, months) -> delta
@@ -176,7 +189,8 @@ class Seeder:
         names = [school["name"] for school in SCHOOLS]
         existing = (await self.s.execute(select(President.id).where(President.school_name.in_(names)))).first()
         if existing:
-            raise SystemExit("Demo schools already exist. Run with --purge first.")
+            print("Demo schools already exist: refreshing their accounts.", flush=True)
+            return await refresh_accounts(self.s, self.hash)
         # The database may already hold real accounts: never reuse their identifiers.
         for model in (Student, Teacher):
             self.taken_numbers |= set((await self.s.execute(
@@ -203,14 +217,15 @@ class Seeder:
         await self.s.flush()
         self.stats["schools"] += 1
 
-        chief_first, chief_last = pick(rng, MALE), pick(rng, LAST)
-        chief = await self.user(chief_first, chief_last, self.email(f"chef.{city}"), UserRoleEnum.CHIEF_SUPERVISOR)
+        pick(rng, MALE), pick(rng, LAST)  # keep the random sequence, so the rest of the data is unchanged
+        chief = await self.user(*staff_name("chef", cfg["city_ar"]), self.email(f"chef.{city}"), UserRoleEnum.CHIEF_SUPERVISOR)
         self.s.add(ChiefSupervisor(user_id=chief.id, president_id=president.id, created_by_id=placeholder.id))
 
         supervisors = []
         for k in range(self.supervisors_per_school):
-            first = pick(rng, MALE)
-            sup = await self.user(first, pick(rng, LAST), self.email(f"superviseur{k + 1}.{city}"), UserRoleEnum.SUPERVISOR)
+            pick(rng, MALE), pick(rng, LAST)
+            sup = await self.user(*staff_name(f"superviseur{k + 1}", cfg["city_ar"]),
+                                  self.email(f"superviseur{k + 1}.{city}"), UserRoleEnum.SUPERVISOR)
             self.s.add(Supervisor(user_id=sup.id, president_id=president.id, created_by_id=chief.id))
             supervisors.append(sup)
             self.stats["supervisors"] += 1
@@ -218,8 +233,9 @@ class Seeder:
         teachers = []
         for k in range(self.teachers_per_school):
             female = False
-            first, last = pick(rng, MALE), pick(rng, LAST)
-            tu = await self.user(first, last, self.email(f"enseignant{k + 1}.{city}"), UserRoleEnum.TEACHER)
+            pick(rng, MALE), pick(rng, LAST)
+            tu = await self.user(*staff_name(f"enseignant{k + 1}", cfg["city_ar"]),
+                                 self.email(f"enseignant{k + 1}.{city}"), UserRoleEnum.TEACHER)
             hired = opened + timedelta(days=rng.randrange(0, 300))
             birth = date(rng.randrange(1965, 1998), rng.randrange(1, 13), rng.randrange(1, 28))
             teacher = Teacher(
@@ -506,15 +522,38 @@ async def seed_academics(s) -> dict:
     return stats
 
 
-async def purge() -> None:
+async def demo_user_ids(s) -> tuple[list[int], set[int]]:
+    """Demo school ids and every account that belongs to them."""
     names = [school["name"] for school in SCHOOLS]
+    ids = list((await s.execute(select(President.id).where(President.school_name.in_(names)))).scalars())
+    users = set()
+    for model in (ChiefSupervisor, Supervisor, Teacher, Student, Guardian):
+        users |= set((await s.execute(select(model.user_id).where(model.president_id.in_(ids)))).scalars())
+    users |= set((await s.execute(select(President.user_id).where(President.id.in_(ids)))).scalars())
+    users |= set((await s.execute(select(User.id).where(User.email.like(f"%@{DEMO_DOMAIN}")))).scalars())
+    return ids, users
+
+
+async def refresh_accounts(s, password_hash: str) -> dict:
+    """Existing demo schools: give staff their generic names and every demo account the current password."""
+    city_ar = {school["city"]: school["city_ar"] for school in SCHOOLS}
+    _, users = await demo_user_ids(s)
+    renamed = 0
+    for user in (await s.execute(select(User).where(User.id.in_(list(users))))).scalars():
+        user.hashed_password = password_hash
+        local = (user.email or "").split("@", 1)[0]
+        city = local.rsplit(".", 1)[-1]
+        name = staff_name(local, city_ar[city]) if (user.email or "").endswith(f"@{DEMO_DOMAIN}") and city in city_ar else None
+        if name:
+            user.firstname, user.lastname = name
+            renamed += 1
+    await s.commit()
+    return {"accounts_refreshed": len(users), "staff_renamed": renamed}
+
+
+async def purge() -> None:
     async with SessionLocal() as s:
-        ids = list((await s.execute(select(President.id).where(President.school_name.in_(names)))).scalars())
-        users = set()
-        for model in (ChiefSupervisor, Supervisor, Teacher, Student, Guardian):
-            users |= set((await s.execute(select(model.user_id).where(model.president_id.in_(ids)))).scalars())
-        users |= set((await s.execute(select(President.user_id).where(President.id.in_(ids)))).scalars())
-        users |= set((await s.execute(select(User.id).where(User.email.like(f"%@{DEMO_DOMAIN}")))).scalars())
+        ids, users = await demo_user_ids(s)
         await s.execute(delete(Message).where(Message.president_id.in_(ids)))
         await s.execute(delete(President).where(President.id.in_(ids)))  # cascades to the school's data
         if users:
@@ -532,8 +571,8 @@ async def main() -> int:
     parser.add_argument("--supervisors", type=int, default=1, help="supervisors per school")
     parser.add_argument("--academics", action="store_true", help="add specialities and exams to the existing demo schools")
     args = parser.parse_args()
-    if settings.APP_ENV == "production" and len(os.getenv("SEED_DEMO_PASSWORD") or "") < 12:
-        print("Refusing to seed in production without SEED_DEMO_PASSWORD (12+ characters).")
+    if settings.APP_ENV == "production" and len(os.getenv("SEED_DEMO_PASSWORD") or "") < MIN_PROD_PASSWORD:
+        print(f"Refusing to seed in production without SEED_DEMO_PASSWORD ({MIN_PROD_PASSWORD}+ characters).")
         return 1
     try:
         if args.purge:
@@ -548,7 +587,7 @@ async def main() -> int:
             seeder = Seeder(session, args.months, args.students, args.teachers, args.supervisors)
             print(f"Seeding {seeder.start} -> {seeder.end} ...", flush=True)
             stats = await seeder.run()
-        print("Created:", ", ".join(f"{k}={v}" for k, v in stats.items()))
+        print("Done:", ", ".join(f"{k}={v}" for k, v in stats.items()))
         if not os.getenv("SEED_DEMO_PASSWORD"):
             print(f"All demo accounts use the password: {DEMO_PASSWORD}")
         for school in SCHOOLS:

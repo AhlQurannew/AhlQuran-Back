@@ -6,7 +6,8 @@ set -e
 alembic upgrade head
 python -m app.cli.admin seed
 # Optional demo schools: set SEED_DEMO=1 and SEED_DEMO_PASSWORD on the host. Runs in the background
-# so the server starts right away; it does nothing once the demo schools exist, and never blocks startup.
+# so the server starts right away and never blocks startup. Once the demo schools exist it only renames
+# their staff and resets the demo accounts to SEED_DEMO_PASSWORD.
 if [ "${SEED_DEMO:-}" = "1" ]; then
   python -m app.cli.seed_demo || echo "Demo seed skipped or failed" &
 fi
